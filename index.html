@@ -155,6 +155,7 @@
   .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .inline .txt { font-size: .85rem; color: var(--muted); }
   .hint { font-size: .78rem; color: var(--faint); margin: 8px 0 0; }
+  .warn { color: var(--danger); }
 
   /* toggle switch */
   .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: .88rem; margin-top: 12px; user-select: none; }
@@ -350,18 +351,17 @@
     <section class="card">
       <div class="card-head"><span class="step">2</span><h3>Job settings</h3></div>
       <div class="card-body">
+        <label class="switch" style="margin:0 0 14px"><input type="checkbox" id="wantMail"> Send e-mail notifications</label>
+        <div id="mailBox">
         <label class="field" for="email">Notification e-mail <span class="mono" style="opacity:.6">#PBS -M</span></label>
-        <input type="email" id="email">
-        <div class="grid2">
-          <div>
-            <label class="field" for="abaqusVersion">Abaqus module</label>
-            <input type="text" id="abaqusVersion">
-          </div>
-          <div>
-            <label class="field" for="mailOpts">Mail events <span class="mono" style="opacity:.6">-m</span></label>
-            <input type="text" id="mailOpts">
-          </div>
+        <input type="email" id="email" placeholder="you@example.com" aria-describedby="emailHint">
+        <p class="hint warn hidden" id="emailHint">Enter a valid e-mail address before saving scripts, or turn notifications off.</p>
+        <label class="field" for="mailOpts">Mail events <span class="mono" style="opacity:.6">#PBS -m</span></label>
+        <input type="text" id="mailOpts">
+        <p class="hint">a = aborted, b = started, e = finished</p>
         </div>
+        <label class="field" for="abaqusVersion" style="margin-top:14px">Abaqus module</label>
+        <input type="text" id="abaqusVersion">
         <label class="switch"><input type="checkbox" id="sortNames"> Sort files alphabetically</label>
       </div>
     </section>
@@ -421,13 +421,20 @@
     </section>
 
     <section class="card">
-      <div class="card-head"><span class="step">5</span><h3>Extras</h3></div>
+      <div class="card-head"><span class="step">5</span><h3>Default settings</h3></div>
       <div class="card-body">
-        <label class="switch" style="margin-top:0"><input type="checkbox" id="submitAll"> Include <code>submit_all.sh</code> in the ZIP</label>
-        <p class="hint">Runs <span class="mono">qsub</span> on every generated job.</p>
-        <button type="button" class="btn sm ghost" id="resetDefaults" style="margin-top:10px">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></svg>Reset to defaults
-        </button>
+        <div class="inline">
+          <button type="button" class="btn sm primary" id="saveDefaults">Save as my defaults</button>
+          <button type="button" class="btn sm" id="resetDefaults">Reset to defaults</button>
+        </div>
+        <p class="hint">This page then opens with your defaults every time, in this browser.</p>
+        <div class="inline" style="margin-top:14px">
+          <button type="button" class="btn sm" id="exportSettings">Download settings</button>
+          <button type="button" class="btn sm" id="importSettings">Load settings file</button>
+          <input type="file" id="settingsInput" accept=".json,application/json" class="hidden">
+        </div>
+        <p class="hint">Keep the file as a backup or use it on another computer. A loaded file becomes your defaults. It includes your e-mail address if you entered one.</p>
+        <button type="button" class="btn sm ghost hidden" id="clearDefaults" style="margin-top:10px">Remove my defaults</button>
       </div>
     </section>
   </div>
@@ -487,7 +494,8 @@
 
   // ---------------- defaults (from Bash_file_creator.m) ----------------
   const DEFAULTS = {
-    email: "abc@xyz.com",
+    wantMail: false,        // off: "#PBS -m n"; on: email is required
+    email: "",
     abaqusVersion: "2021",
     mailOpts: "abe",
     sortNames: true,
@@ -503,9 +511,9 @@
     restQueue: "asm-small",
     wantFO: false,
     foScript: "U1_animation_limits_v1r2.py",
-    submitAll: false,
   };
   const STORE_KEY = "abaqus-pbs-generator-v2";
+  const DEFAULTS_KEY = "abaqus-pbs-generator-defaults";   // the user's own defaults
   const THEME_KEY = "abaqus-pbs-generator-theme";
   const QUEUE_COLORS = ["#00a6d6", "#f79009", "#7a5af8", "#12b76a", "#ee46bc", "#2e90fa", "#f04438"];
 
@@ -518,12 +526,37 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function readStore(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+  }
+  // Keep only known settings with sane values: they come from storage or from a file someone may have
+  // edited, and end up in the page and in the scripts. Anything invalid falls back to the built-in default.
+  function cleanSettings(raw) {
+    const s = structuredClone(DEFAULTS);
+    if (!raw || typeof raw !== "object") return s;
+    const text = (v) => typeof v === "string" && !/[\x00-\x1f\x7f]/.test(v);
+    const count = (v) => Number.isInteger(v) && v >= 1;
+    for (const k of ["email", "abaqusVersion", "mailOpts", "foScript"]) if (text(raw[k])) s[k] = raw[k].trim();
+    for (const k of ["wantMail", "sortNames", "wantFO"]) if (typeof raw[k] === "boolean") s[k] = raw[k];
+    if (raw.cpuMode === "fixed" || raw.cpuMode === "queue") s.cpuMode = raw.cpuMode;
+    if (count(raw.fixedCpus)) s.fixedCpus = raw.fixedCpus;
+    if (Number.isInteger(raw.firstN) && raw.firstN >= 0) s.firstN = raw.firstN;
+    if (Array.isArray(raw.queues)) {
+      const qs = raw.queues.filter((q) => q && text(q.name) && count(q.cpus) && count(q.ppn))
+        .map((q) => ({ name: q.name.trim(), cpus: q.cpus, ppn: q.ppn }));
+      if (qs.length) s.queues = qs;
+    }
+    for (const k of ["firstQueue", "restQueue"]) {
+      if (text(raw[k])) s[k] = raw[k].trim();
+      if (!s.queues.some((q) => q.name === s[k])) s[k] = s.queues[0].name;
+    }
+    if (s.email === "abc@xyz.com") s.email = "";                       // placeholder of earlier versions
+    if (typeof raw.wantMail !== "boolean") s.wantMail = s.email !== ""; // saved before mail was optional
+    return s;
+  }
+  // The page opens with the user's own defaults if there are any, else with the last used settings.
   function loadSettings() {
-    try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (raw) return { ...structuredClone(DEFAULTS), ...JSON.parse(raw) };
-    } catch (e) { /* storage unavailable */ }
-    return structuredClone(DEFAULTS);
+    return cleanSettings(readStore(DEFAULTS_KEY) || readStore(STORE_KEY));
   }
   function saveSettings() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
@@ -573,6 +606,18 @@
     return QUEUE_COLORS[(i < 0 ? 0 : i) % QUEUE_COLORS.length];
   }
 
+  // Whitespace and shell special characters break "#PBS -N", the csh commands and qsub.
+  const BAD_NAME = /[\s"'`$!\\&;|<>()*?[\]{}#~]/;
+  const nameOk = (job) => !BAD_NAME.test(job.jobName);
+  const usableJobs = () => jobs.map((_, i) => i).filter((i) => nameOk(jobs[i]));
+  const emailOk = () => !settings.wantMail || settings.email.split(",").every((a) => /^[^\s@]+@[^\s@]+$/.test(a.trim()));
+  function requireEmail() {
+    if (emailOk()) return true;
+    toast("Enter a valid e-mail address or turn notifications off");
+    $("email").focus();
+    return false;
+  }
+
   function buildPbs(i) {
     const { inpName, jobName } = jobs[i];
     const q = queueSpec(queueFor(i));
@@ -581,8 +626,8 @@
       "# Job for Torque PBS 4.2.10\n\n" +
       "#PBS -j oe\n" +
       `#PBS -l nodes=1:ppn=${q.ppn}\n` +
-      `#PBS -M ${settings.email}\n` +
-      `#PBS -m ${settings.mailOpts}\n` +
+      // without any -m line Torque still mails when a job is aborted, so "off" needs an explicit "n"
+      (settings.wantMail ? `#PBS -M ${settings.email}\n#PBS -m ${settings.mailOpts || "abe"}\n` : "#PBS -m n\n") +
       `#PBS -N ${jobName}\n` +
       `#PBS -o Output_${jobName}.LOG\n` +
       `#PBS -q ${q.name}\n` +
@@ -592,7 +637,7 @@
       "cd ${PBS_O_WORKDIR}\n\n" +
       `module load abaqus/${settings.abaqusVersion}\n\n` +
       `set input_file = "${inpName}"\n` +
-      "set job_name = `echo $input_file | sed 's/\\.inp$//'`\n\n" +
+      "set job_name = `echo $input_file | sed 's/\\.[iI][nN][pP]$//'`\n\n" +
       `abaqus input=$input_file job=$job_name cpus=${q.cpus}\n\n`;
     if (settings.wantFO) {
       s +=
@@ -602,12 +647,6 @@
         `abaqus cae noGUI=${settings.foScript}\n\n`;
     }
     s += "exit 0\n";
-    return s;
-  }
-
-  function buildSubmitAll() {
-    let s = "#!/bin/bash\n# Submit all generated PBS jobs\ncd \"$(dirname \"$0\")\"\n\n";
-    jobs.forEach((j) => { s += `qsub ${j.jobName}.pbs\n`; });
     return s;
   }
 
@@ -664,6 +703,7 @@
   }
 
   function renderSettings() {
+    $("wantMail").checked = settings.wantMail;
     $("email").value = settings.email;
     $("abaqusVersion").value = settings.abaqusVersion;
     $("mailOpts").value = settings.mailOpts;
@@ -671,11 +711,22 @@
     $("firstN").value = settings.firstN;
     $("wantFO").checked = settings.wantFO;
     $("foScript").value = settings.foScript;
-    $("submitAll").checked = settings.submitAll;
     $("fixedCpus").value = settings.fixedCpus;
+    renderMail();
     renderFO();
     renderCpuMode();
     renderQueues();
+    renderDefaults();
+  }
+
+  function renderMail() {
+    $("mailBox").classList.toggle("hidden", !settings.wantMail);
+  }
+
+  function renderDefaults() {
+    const own = !!readStore(DEFAULTS_KEY);
+    $("resetDefaults").textContent = own ? "Reset to my defaults" : "Reset to defaults";
+    $("clearDefaults").classList.toggle("hidden", !own);
   }
 
   function renderFO() {
@@ -717,10 +768,10 @@
       return `
         <tr data-row="${i}" class="${i === selected ? "active" : ""}">
           <td class="idx">${i + 1}</td>
-          <td class="name">${esc(j.inpName)}</td>
+          <td class="name">${esc(j.inpName)}${nameOk(j) ? "" : '<div class="warn">Spaces or special characters: rename the file, skipped until then</div>'}</td>
           <td style="white-space:nowrap"><select style="--qc:${queueColor(qn)}" data-jq="${i}" aria-label="Queue for ${esc(j.jobName)}">${queueOptions(qn, false)}</select>${j.queue ? "" : '<span class="auto-tag">auto</span>'}</td>
           <td class="cpu">${q.cpus}</td>
-          <td><button type="button" class="btn sm" data-dl="${i}" title="${dirHandle ? "Save" : "Download"} ${esc(j.jobName)}.pbs">${DL_ICON}.pbs</button></td>
+          <td><button type="button" class="btn sm" data-dl="${i}"${nameOk(j) ? "" : " disabled"} title="${dirHandle ? "Save" : "Download"} ${esc(j.jobName)}.pbs">${DL_ICON}.pbs</button></td>
           <td><button type="button" class="x" data-del="${i}" title="Remove" aria-label="Remove">${X_ICON}</button></td>
         </tr>`;
     }).join("");
@@ -729,12 +780,15 @@
     $("emptyMsg").classList.toggle("hidden", has);
     $("jobWrap").classList.toggle("hidden", !has);
     $("stats").classList.toggle("hidden", !has);
-    $("downloadZip").disabled = !has;
-    $("saveFolder").disabled = !has;
-    $("copyPreview").disabled = !has;
-    $("dlPreview").disabled = !has;
-    $("zipCount").textContent = has && !dirHandle ? `(${jobs.length})` : "";
-    $("saveCount").textContent = has ? `(${jobs.length})` : "";
+    const usable = usableJobs().length;
+    const previewOk = has && nameOk(jobs[selected]);
+    $("emailHint").classList.toggle("hidden", emailOk());
+    $("downloadZip").disabled = !usable;
+    $("saveFolder").disabled = !usable;
+    $("copyPreview").disabled = !previewOk;
+    $("dlPreview").disabled = !previewOk;
+    $("zipCount").textContent = has && !dirHandle ? `(${usable})` : "";
+    $("saveCount").textContent = has ? `(${usable})` : "";
 
     if (has) {
       const counts = {};
@@ -756,6 +810,10 @@
       return;
     }
     $("previewName").textContent = jobs[selected].jobName + ".pbs";
+    if (!nameOk(jobs[selected])) {
+      $("preview").innerHTML = '<div class="code-empty">No script for this file: its name contains spaces or special characters. Rename it and add it again.</div>';
+      return;
+    }
     const lines = buildPbs(selected).replace(/\n$/, "").split("\n");
     $("preview").innerHTML = lines.map((l) => `<span class="ln">${highlightLine(l) || " "}</span>`).join("");
   }
@@ -771,20 +829,22 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   function downloadOne(i) {
+    if (!requireEmail()) return;
     downloadBlob(new Blob([buildPbs(i)], { type: "text/plain" }), jobs[i].jobName + ".pbs");
   }
   async function downloadZip() {
+    if (!requireEmail()) return;
     if (typeof JSZip === "undefined") {
       toast("ZIP library failed to load. Use the per-job .pbs buttons instead.");
       return;
     }
     const zip = new JSZip();
-    jobs.forEach((j, i) => zip.file(j.jobName + ".pbs", buildPbs(i), { unixPermissions: "755" }));
-    if (settings.submitAll) zip.file("submit_all.sh", buildSubmitAll(), { unixPermissions: "755" });
+    const idx = usableJobs();
+    idx.forEach((i) => zip.file(jobs[i].jobName + ".pbs", buildPbs(i), { unixPermissions: "755" }));
     if (settings.wantFO && foFile) zip.file(settings.foScript || foFile.name, foFile);
     const blob = await zip.generateAsync({ type: "blob", platform: "UNIX" });
     downloadBlob(blob, "pbs_scripts.zip");
-    toast(`Downloaded ${jobs.length} PBS script${jobs.length > 1 ? "s" : ""}`);
+    toast(`Downloaded ${idx.length} PBS script${idx.length > 1 ? "s" : ""}`);
   }
 
   // ---------------- save into the opened folder (Chrome/Edge) ----------------
@@ -835,9 +895,16 @@
   }
 
   async function saveToFolder(only) {
-    const idx = only === undefined ? jobs.map((_, i) => i) : [only];
+    if (!requireEmail()) return;
+    const idx = only === undefined ? usableJobs() : [only];
     try {
       if (!(await canWrite())) return toast("Write permission was not granted");
+      // jobs added as loose files or typed names may not belong to the opened folder
+      const missing = [];
+      for (const i of idx) if (!(await exists(jobs[i].inpName))) missing.push(jobs[i].inpName);
+      if (missing.length && !confirm(`${missing.length} input file(s) are not in "${dirHandle.name}":\n\n` +
+          missing.slice(0, 8).join("\n") + (missing.length > 8 ? `\n...and ${missing.length - 8} more` : "") +
+          "\n\nSave their scripts there anyway?")) return;
       const clash = [];
       for (const i of idx) if (await exists(jobs[i].jobName + ".pbs")) clash.push(jobs[i].jobName + ".pbs");
       if (clash.length && !confirm(`${clash.length} file(s) already exist in "${dirHandle.name}" and will be overwritten:\n\n` +
@@ -846,7 +913,6 @@
       for (const i of idx) await writeFile(jobs[i].jobName + ".pbs", buildPbs(i));
       const extra = [];
       if (only === undefined) {
-        if (settings.submitAll) { await writeFile("submit_all.sh", buildSubmitAll()); extra.push("submit_all.sh"); }
         // copy the post-processing script once, and never overwrite it (same as the MATLAB script)
         if (settings.wantFO && foFile) {
           const name = settings.foScript || foFile.name;
@@ -937,8 +1003,8 @@
     if (settings.sortNames) sortJobs();
     render();
   };
+  $("wantMail").onchange = (e) => { settings.wantMail = e.target.checked; saveSettings(); renderMail(); render(); };
   $("wantFO").onchange = (e) => { settings.wantFO = e.target.checked; saveSettings(); renderFO(); render(); };
-  $("submitAll").onchange = (e) => { settings.submitAll = e.target.checked; saveSettings(); };
   $("foUpload").onchange = (e) => {
     foFile = e.target.files[0] || null;
     if (foFile) { settings.foScript = foFile.name; $("foScript").value = foFile.name; saveSettings(); render(); }
@@ -1002,16 +1068,44 @@
   $("downloadZip").onclick = downloadZip;
   $("dlPreview").onclick = () => (dirHandle ? saveToFolder(selected) : downloadOne(selected));
   $("copyPreview").onclick = async () => {
+    if (!requireEmail()) return;
     try {
       await navigator.clipboard.writeText(buildPbs(selected));
       toast("Copied to clipboard");
     } catch (e) { toast("Clipboard not available"); }
   };
-  $("resetDefaults").onclick = () => {
-    settings = structuredClone(DEFAULTS);
+  function applySettings(s) {
+    settings = s;
     jobs.forEach((j) => (j.queue = null));
     saveSettings(); renderSettings(); render();
-    toast("Settings reset");
+  }
+  function storeDefaults() {
+    try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(settings)); } catch (e) { return false; }
+    renderDefaults();
+    return true;
+  }
+  const NO_STORE = "This browser blocks storage. Use Download settings instead.";
+  $("saveDefaults").onclick = () => toast(storeDefaults() ? "Saved as your defaults" : NO_STORE);
+  $("resetDefaults").onclick = () => { applySettings(cleanSettings(readStore(DEFAULTS_KEY))); toast("Settings reset"); };
+  $("clearDefaults").onclick = () => {
+    try { localStorage.removeItem(DEFAULTS_KEY); } catch (e) { /* ignore */ }
+    renderDefaults();
+    toast("Your defaults were removed, current settings kept");
+  };
+  $("exportSettings").onclick = () => {
+    const data = { app: "abaqus-pbs-generator", version: 1, settings };
+    downloadBlob(new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" }), "pbs_settings.json");
+  };
+  $("importSettings").onclick = () => $("settingsInput").click();
+  $("settingsInput").onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    let data = null;
+    try { data = JSON.parse(await file.text()); } catch (err) { /* reported below */ }
+    if (!data || data.app !== "abaqus-pbs-generator" || !data.settings) return toast("Not a settings file from this page");
+    applySettings(cleanSettings(data.settings));
+    toast(storeDefaults() ? "Settings loaded and saved as your defaults" : "Settings loaded");
   };
 
   renderSettings();
