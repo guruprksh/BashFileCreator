@@ -13,14 +13,14 @@ function generateAbaqusScripts(want_FO)
     %% -------------------------------
     % CONFIGURATION
     %% -------------------------------
-    srcDir  = 'C:\Users\gsahu\OneDrive - Delft University of Technology\PhD TUD\3. Research\3.4. Simulations\3.4.0 Supporting_Docs\e. Abaqus Scripts';
-    srcFile = 'U1_animation_limits_v1r2.py';
+    srcDir  = 'C:\path\to\scripts';
+    srcFile = 'yourscript.py';
     srcPath = fullfile(srcDir, srcFile);
 
     abaqusVersion = '2021';
     cpuCount      = 16;
     want_mail     = true;                  % false: no e-mail notifications
-    userEmail     = 'gsahu@tudelft.nl';
+    userEmail     = 'you@example.com';
 
     %% -------------------------------
     % SELECT INPUT DIRECTORY
