@@ -19,8 +19,8 @@ function generateAbaqusScripts(want_FO)
 
     abaqusVersion = '2021';
     cpuCount      = 16;
-    want_mail     = true;                  % false: no e-mail notifications
-    userEmail     = 'you@example.com';
+    want_mail     = false;                 % true: send notifications to userEmail
+    userEmail     = 'you@example.com';     % set your address if want_mail = true
 
     %% -------------------------------
     % SELECT INPUT DIRECTORY

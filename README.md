@@ -27,7 +27,7 @@ The web version remembers your last settings in the browser. Under **Default set
 - **Download settings**: saves them as `pbs_settings.json`, for example to use on another computer.
 - **Load settings file**: applies a downloaded file and makes it your defaults.
 
-The file contains your e-mail address if you entered one. In the MATLAB script, set the defaults in the CONFIGURATION section; `want_mail = false` turns e-mail off.
+The file contains your e-mail address if you entered one. In the MATLAB script, set the defaults in the CONFIGURATION section; e-mail is off until you set `want_mail = true` and enter your address in `userEmail`.
 
 ## Enabling GitHub Pages
 
